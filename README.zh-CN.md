@@ -10,7 +10,7 @@
 
 首次用 mise 安装时，运行 `mise use -g github:ChenLuoi/workit-rs --minimum-release-age 0h` 即可得到 `wk`。升级已有安装时，请将命令中的工具名写为 `github:ChenLuoi/workit-rs@latest`。
 
-以下命令适用于在使用 glibc 的 Linux x64 上直接安装 v0.1.3。
+以下命令适用于在使用 glibc 的 Linux x64 上直接安装 v0.2.0。
 
 ```sh
 (
@@ -18,7 +18,7 @@
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
   cd "$tmp"
-  version=0.1.3
+  version=0.2.0
   asset="wk-linux-x64-gnu-v$version"
   base="https://github.com/ChenLuoi/workit-rs/releases/download/v$version"
   curl -fsSLO "$base/$asset"

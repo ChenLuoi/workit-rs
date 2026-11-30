@@ -10,7 +10,7 @@ Download `wk-<platform>-v<version>` from [GitHub Releases](https://github.com/Ch
 
 For a fresh mise installation, run `mise use -g github:ChenLuoi/workit-rs --minimum-release-age 0h` to install `wk`. To upgrade an existing installation, request `github:ChenLuoi/workit-rs@latest` explicitly.
 
-The following commands install v0.1.3 directly on Linux x64 with glibc.
+The following commands install v0.2.0 directly on Linux x64 with glibc.
 
 ```sh
 (
@@ -18,7 +18,7 @@ The following commands install v0.1.3 directly on Linux x64 with glibc.
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
   cd "$tmp"
-  version=0.1.3
+  version=0.2.0
   asset="wk-linux-x64-gnu-v$version"
   base="https://github.com/ChenLuoi/workit-rs/releases/download/v$version"
   curl -fsSLO "$base/$asset"
