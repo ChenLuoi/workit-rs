@@ -36,6 +36,14 @@ If no projects are registered, `wk start` prompts you to register the first one 
 - For a damaged task root or missing member directory, close reports the damage and asks for confirmation. `wk close <task> --force` confirms recovery in scripts. Confirming removes the task's stale worktree registrations, permanently deletes its remaining files and records the reasons under `damage` in the archive.
 - Closed task archives in `.wk/history/` use local `YYYY—MM—DD—HH—MM—SS` dates in filenames and in `started_at` and `closed_at`.
 
+## Code review
+
+- Run `wk review` in a terminal for the task/project wizard. `--mode task|project` selects the source explicitly. `--task T --project P` defaults to uncommitted work in that member, including a merge or rebase in progress. A clean member exits successfully. Existing tasks use their recorded membership.
+- Project mode uses locally enabled projects. Specify `--commit SHA` for one commit or both `--head SOURCE --base TARGET` for a branch comparison. A partial pair is an error even in a terminal. Use `--fetch` to refresh only this project's origin. In task mode the source is the task branch, the target follows the member's recorded baseline and a selected commit must belong to that task's changes.
+- Scripts specify `--agent codex|claude|agy`. Review uses the enabled harness's target-specific native mode or a short prompt with Git references. Uncommitted reviews read the live member. Committed targets use a new writable `reviews/<project>/<id>/` at the pinned source SHA.
+- `wk review --list [--project NAME]` shows retained reviews with their original targets, including missing directories. `wk review --path ID` prints the checkout path. Use the harness's session features there to follow up. A review survives harness failure, exit and task closure.
+- `wk review --remove ID` explicitly discards the worktree, all its files (including edits and ignored files), its Git registration, pinned refs and record. Create a branch to preserve detached commits. Removal also cleans a manually deleted checkout's remaining registration. A replacement directory blocks removal.
+
 ## Diagnostics and official skills
 
 - `wk doctor` reports workspace information and checks registered clones, active tasks, directory layout and registered official skills. It expands failed checks, performs no repairs and exits nonzero if a check fails.

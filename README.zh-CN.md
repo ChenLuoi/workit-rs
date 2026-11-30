@@ -43,6 +43,20 @@
 
 如果多个 worktree 重复安装 npm 依赖，可以在 `wk setup --shared` 的 **Workspace skills** 中勾选 **wk-worktree-optimization**，再问工作区会话「哪些注册项目适合迁移到 pnpm？」。它会读取参考快照中的锁文件和安装命令，为符合条件的项目给出迁移建议。选定要迁移的项目后，工作区会话会创建任务，并将改动交给新的任务会话执行。
 
+## 评审代码
+
+运行 `wk review`，按向导选择任务或项目、评审目标和 harness。脚本必须给出 `--agent`。评审支持 Codex、Claude Code 和 Agy，可选工具遵循团队和个人配置。wk 优先使用能表达所选目标的原生评审模式，其余情况用简短提示传入提交或分支名和固定的 SHA，由 harness 在工作目录中自行读取代码。
+
+~~~sh
+wk review --task feature/login --project api --agent codex
+wk review --project api --commit 9ab12cd --agent claude
+wk review --project api --head origin/feature/login --base origin/main --fetch --agent codex
+~~~
+
+第一条命令在 `tasks/feature/login/api/` 评审已暂存、未暂存和未跟踪的改动，成员目录干净时直接成功退出。在 task 向导中还可以选一条任务提交，或评审任务分支相对成员基线的已提交改动。merge 或 rebase 之后，分支基线跟随本地已知的分支顶部，固定提交继续使用原 SHA。显式比较时必须同时指定 `--head` 和 `--base`。默认读取本地引用，可按需刷新远端。
+
+每次提交或分支评审都创建独立可写的 `reviews/<项目>/<id>/`，退出 harness 或关闭原任务后仍然保留。用 `wk review --list [--project <项目>]` 查找原始评审目标，用 `wk review --path <id>` 定位目录并交给其他工具。**`wk review --remove <id>` 会直接丢弃整个评审目录，包括修改、未跟踪和被忽略的文件，无需再次确认。** 若要保留在 detached HEAD 上创建的提交，请先创建分支。手动删除目录后，同一命令可以清理残余注册。继续原对话使用 harness 自身的会话记录。
+
 ## 清理损坏任务和查找历史
 
 即使已经手动删除任务目录，仍可以运行 `wk close <任务名>`。遇到任务根仓库损坏或 worktree 缺失时，wk 会说明原因并请求确认。脚本可使用 `wk close <任务名> --force` 确认恢复清理。确认后会永久删除任务目录中的剩余文件，并将损坏原因写入历史记录的 `damage` 字段。完好的 worktree 仍需通过清洁度和锁定检查。
@@ -75,6 +89,7 @@ just wk status feature/operations
 | 命令行和交互 | `src/main.rs`、`src/prompt.rs`、`src/tool.rs` |
 | 工作区配置、参考快照和 Git 操作 | `src/workspace.rs`、`src/git.rs` |
 | 任务生命周期、状态和诊断 | `src/tasks.rs`、`src/report.rs`、`src/report/` |
+| 评审目标、worktree 和 harness 启动 | `src/review.rs`、`src/review/` |
 | 生成的工作区和任务文档 | `templates/workspace/`、`templates/task/`、`src/templates.rs` |
 | 官方工作区 skills | `templates/workspace/.agents/skills/`、`src/templates/skills.rs` |
 

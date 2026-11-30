@@ -204,7 +204,7 @@ fn shell_path(path: &Path) -> Result<String> {
     Ok(format!("'{}'", value.replace('\'', "'\\''")))
 }
 
-fn git_record<'a>(listing: &'a [u8], tree: &Path) -> Result<Option<&'a [u8]>> {
+pub(crate) fn git_record<'a>(listing: &'a [u8], tree: &Path) -> Result<Option<&'a [u8]>> {
     let prefix = format!("worktree {}", git_path(tree)?);
     // Each porcelain -z record ends with an empty field.
     let mut rest = listing;

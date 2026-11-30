@@ -43,6 +43,20 @@ Clone the team's workspace repository, enter its directory and run `wk setup`. T
 
 To review repeated npm installs across worktrees, select **wk-worktree-optimization** under **Workspace skills** in `wk setup --shared`. Ask the workspace session which registered projects could benefit from pnpm. It reads lockfiles and install commands from the reference snapshots and suggests a migration for each match. When you choose a project to migrate, the workspace session creates a task and hands the changes to a fresh task session.
 
+## Review code
+
+Run `wk review` to choose a task or project, a target and a harness. In scripts, specify `--agent`. The review launchers are Codex, Claude Code and Agy, subject to the shared and personal tool selections. wk uses the harness's native review when it supports the selected target. Otherwise it supplies a short instruction with the commit or branch names and pinned SHAs. The harness reads the code in its working directory.
+
+~~~sh
+wk review --task feature/login --project api --agent codex
+wk review --project api --commit 9ab12cd --agent claude
+wk review --project api --head origin/feature/login --base origin/main --fetch --agent codex
+~~~
+
+The first command reviews staged, unstaged and untracked changes in `tasks/feature/login/api/` and exits successfully if the member is clean. The task wizard can also review a single task commit or the committed task branch against its recorded baseline reference. After a merge or rebase, a branch baseline follows its locally known tip. A pinned commit stays fixed. Pass both `--head` and `--base` for an explicit comparison. References are local unless you request a fetch.
+
+Every commit or branch review gets a separate writable checkout at `reviews/<project>/<id>/`. It survives harness exit and task closure. Use `wk review --list [--project <name>]` to find its original target and `wk review --path <id>` to open it in another tool. **`wk review --remove <id>` discards the whole checkout, including edited, untracked and ignored files, without another prompt.** Create a branch first to keep commits made on detached HEAD. If the directory was deleted manually, the same command cleans up its remaining registration. Follow-up conversations use the harness's own session history.
+
 ## Close a damaged task and find its history
 
 Run `wk close <task>` even if its directory has already been deleted. For a damaged root repository or missing worktree, wk describes the damage and asks for confirmation. In scripts, `wk close <task> --force` confirms recovery. Confirming permanently deletes the remaining task files. The history record lists the damage under `damage`. Healthy worktrees must still pass the usual clean and unlocked checks.
@@ -75,6 +89,7 @@ To work on the task, start a new session using the launch command printed by `st
 | CLI and prompts | `src/main.rs`, `src/prompt.rs`, `src/tool.rs` |
 | Workspace configuration, reference snapshots and Git | `src/workspace.rs`, `src/git.rs` |
 | Task lifecycle, status and diagnostics | `src/tasks.rs`, `src/report.rs`, `src/report/` |
+| Review targets, worktrees and harness launch | `src/review.rs`, `src/review/` |
 | Generated workspace and task documents | `templates/workspace/`, `templates/task/`, `src/templates.rs` |
 | Official workspace skills | `templates/workspace/.agents/skills/`, `src/templates/skills.rs` |
 

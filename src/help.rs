@@ -2,7 +2,10 @@ use clap::Command;
 use std::fmt::Write;
 
 const GROUPS: &[(&str, &[&str])] = &[
-    ("Daily tasks", &["start", "run", "status", "path", "close"]),
+    (
+        "Daily tasks",
+        &["start", "run", "review", "status", "path", "close"],
+    ),
     ("Workspace", &["init", "setup", "sync", "doctor"]),
     ("Projects and presets", &["add", "remove", "preset"]),
 ];
