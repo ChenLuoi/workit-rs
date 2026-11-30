@@ -633,6 +633,7 @@ impl Workspace {
             .projects
             .remove(name)
             .with_context(|| format!("unknown project {name}"))?;
+        self.check_project_reviews(name)?;
         for (task_name, task) in self.active_index()?.tasks {
             ensure!(
                 !task.projects.contains_key(name),

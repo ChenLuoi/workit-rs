@@ -4,6 +4,7 @@ mod history;
 mod preset;
 mod prompt;
 mod report;
+mod review;
 mod setup;
 mod task_skills;
 mod tasks;
@@ -34,6 +35,8 @@ enum Action {
     /// Omit projects in a terminal to select them with Space and Enter.
     /// Existing tasks resume with their recorded projects and commits.
     Start(tasks::StartOptions),
+    /// Review a task member or project, or manage retained review worktrees.
+    Review(review::ReviewOptions),
     /// Launch a tool in the task directory.
     ///
     /// Omit the tool to choose interactively from the enabled tools on PATH.
@@ -198,6 +201,7 @@ fn execute() -> Result<i32> {
         },
         Action::Remove { project } => ws.remove(&project)?,
         Action::Start(options) => ws.start(options)?,
+        Action::Review(options) => return ws.review(options),
         Action::Preset { command } => ws.preset(command)?,
         Action::Path { task, project } => {
             let record = ws.active_index()?.into_task(&task)?;

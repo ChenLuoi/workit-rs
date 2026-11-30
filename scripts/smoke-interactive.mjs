@@ -237,6 +237,28 @@ try {
   assert.doesNotMatch(defaults, /--agent (vscode|zed)/);
   const selected = await interact(['run', 'defaults'], [['Launch tool', enter]]);
   assert.ok(selected.includes('launched codex in ' + join(space, 'tasks', 'defaults')));
+  const reviewTask = [['Review source', enter], ['Task to review', enter], ['Task member to review', enter]];
+  await interact(['review'], [...reviewTask, ['Review target', esc]], 1);
+  assert.deepEqual(readdirSync(join(space, 'reviews')), ['.gitignore']);
+  const emptyReview = await interact(['review'], [...reviewTask, ['Review target', enter]]);
+  assert.match(emptyReview, /No uncommitted changes/);
+  assert.doesNotMatch(emptyReview, /Launch tool/);
+  const projectReview = await interact(['review'], [
+    ['Review source', down + enter], ['Project to review', enter], ['Review target', down + enter],
+    ['Refresh origin', enter], ['Source branch (head)', 'origin/trunk' + enter],
+    ['Target branch (base)', enter], ['Launch tool', enter],
+  ]);
+  const reviewID = projectReview.match(/Review (r[a-zA-Z0-9]{8})\b/)[1];
+  const reviewDir = join(space, 'reviews', 'alt', reviewID);
+  assert.ok(projectReview.includes('launched codex in ' + reviewDir));
+  assert.equal(git(reviewDir, 'rev-parse', 'HEAD'), git(join(space, 'repos', 'alt'), 'rev-parse', 'origin/trunk'));
+  await interact(['review', '--remove', reviewID]);
+  const commitReview = await interact(['review', '--project', 'sample', '--agent', 'agy'], [
+    ['Review target', enter], ['Refresh origin', enter], ['Source branch (head)', 'origin/trunk' + enter],
+    ['Commit to review', enter],
+  ]);
+  assert.ok(commitReview.includes('launched agy in ' + join(space, 'reviews', 'sample')));
+  await interact(['review', '--task', 'defaults', '--project', 'alt', '--head', 'defaults'], [], 2);
   const configBefore = manifest();
   await interact(['setup', '--shared'], [editTools, ['Enable tools', esc]], 1);
   assert.equal(manifest(), configBefore);

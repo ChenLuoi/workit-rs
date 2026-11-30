@@ -23,4 +23,6 @@ Tell the user the task name, selected projects, and one launch command printed b
 
 ## Review and close
 
+For a code review, identify the project and review target and hand off a `wk review` command. Use the active task member for pending work. Use a task branch, project branch comparison or single commit for committed work. The reviewer opens the directory selected by wk. Use `wk review --list` and `--path` to locate a previous checkout. Remove it only when the user asks to discard it, including any edits made during follow-up.
+
 Answer progress questions with `wk status <task>`. Close when the user requests it. Task status describes member worktrees; shared files beside them are also removed by close. If their disposition matters, have the task session preserve them. Run `wk close <task>` from the workspace. If it reports files that block removal, give the user the affected project and the reported reason so the task session can resolve it.

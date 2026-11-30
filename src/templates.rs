@@ -121,6 +121,14 @@ pub fn install(root: &Path, skills: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn install_review_ignore(root: &Path) -> Result<()> {
+    install_missing(
+        root,
+        "reviews/.gitignore",
+        include_bytes!("../templates/workspace/reviews/.gitignore"),
+    )
+}
+
 fn install_missing(root: &Path, relative: &str, contents: &[u8]) -> Result<()> {
     let mut parent = root.to_path_buf();
     let mut parts = relative.split('/');

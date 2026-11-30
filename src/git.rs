@@ -24,8 +24,7 @@ pub fn git_path(path: &Path) -> Result<String> {
     Ok(value.into())
 }
 
-fn invoke(dir: &Path, args: &[&str]) -> Result<Output> {
-    let mut cmd = Command::new("git");
+pub fn clear_git_environment(cmd: &mut Command) {
     // Run against the named checkout even when wk is invoked by a Git hook.
     for key in [
         "GIT_DIR",
@@ -37,6 +36,11 @@ fn invoke(dir: &Path, args: &[&str]) -> Result<Output> {
     ] {
         cmd.env_remove(key);
     }
+}
+
+fn invoke(dir: &Path, args: &[&str]) -> Result<Output> {
+    let mut cmd = Command::new("git");
+    clear_git_environment(&mut cmd);
     cmd.current_dir(dir)
         .args(args)
         .stdin(Stdio::inherit())
@@ -221,20 +225,28 @@ pub fn cached_origin_branches(repo: &Path) -> Result<BTreeMap<String, String>> {
 }
 
 pub fn branch_exists(repo: &Path, branch: &str) -> Result<bool> {
-    let out = invoke(
-        repo,
-        &[
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    )?;
+    ref_exists(repo, &format!("refs/heads/{branch}"))
+}
+
+pub fn ref_exists(repo: &Path, reference: &str) -> Result<bool> {
+    let out = invoke(repo, &["show-ref", "--verify", "--quiet", "--", reference])?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
         _ => bail!(
-            "cannot check branch {branch}: {}",
+            "cannot check ref {reference}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+pub fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> Result<bool> {
+    let out = invoke(repo, &["merge-base", "--is-ancestor", ancestor, descendant])?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!(
+            "cannot check commit ancestry: {}",
             String::from_utf8_lossy(&out.stderr)
         ),
     }

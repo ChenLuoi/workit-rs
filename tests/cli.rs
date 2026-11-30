@@ -1310,6 +1310,7 @@ fn workspace_commit_shares_only_the_definition_and_sync_rebuilds_local_state() {
             "AGENTS.md",
             "README.md",
             "repos/.gitignore",
+            "reviews/.gitignore",
             "task-skills/.gitkeep",
             "tasks/.gitignore",
             "wk.yaml"
@@ -2220,4 +2221,469 @@ fn task_skills_are_scoped_and_bad_selections_fail_before_creating_worktrees() {
     assert!(!installed.join("admin").exists());
     ok(&ws, WK, &["close", "demo"]);
     assert!(first.join("SKILL.md").is_file());
+}
+
+mod reviews {
+    use super::*;
+    use std::{env, path::PathBuf};
+
+    fn setup(root: &Path) -> (PathBuf, PathBuf) {
+        let ws = fixture(root);
+        ok(
+            &ws,
+            WK,
+            &["setup", "--shared", "--tools", "codex,claude,agy,vscode"],
+        );
+        let bin = root.join("review-bin");
+        fs::create_dir(&bin).unwrap();
+        for name in ["codex", "claude", "agy"] {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = bin.join(name);
+                fs::write(
+                    &path,
+                    r#"#!/bin/sh
+if [ "$1" = review ] && [ "$2" = --help ]; then
+    echo '--commit --base --uncommitted'
+    exit 0
+fi
+if [ "$1" = --version ]; then echo '2.2.0 (Claude Code)'; exit 0; fi
+printf 'harness %s\n' "$*"
+git rev-parse --show-toplevel
+exit 17
+"#,
+                )
+                .unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            #[cfg(windows)]
+            fs::write(
+                bin.join(format!("{name}.cmd")),
+                r#"@echo off
+if "%~2"=="--help" (echo --commit --base --uncommitted & exit /b 0)
+if "%~1"=="--version" (echo 2.2.0 & exit /b 0)
+echo harness %~1 %~2 %~3
+git rev-parse --show-toplevel
+exit /b 17
+"#
+                .replace('\n', "\r\n"),
+            )
+            .unwrap();
+        }
+        (ws, bin)
+    }
+
+    fn invoke(ws: &Path, bin: &Path, args: &[&str]) -> Output {
+        let path = env::join_paths(
+            std::iter::once(bin.into()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        Command::new(WK)
+            .current_dir(ws)
+            .env_remove("WK_WORKSPACE")
+            .env("PATH", path)
+            .env("GIT_CONFIG_GLOBAL", ws.join("unused.gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("review")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn launch(ws: &Path, bin: &Path, args: &[&str]) -> String {
+        let out = invoke(ws, bin, args);
+        assert_eq!(
+            out.status.code(),
+            Some(17),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn id(output: &str) -> &str {
+        output
+            .lines()
+            .find_map(|l| l.strip_prefix("Review "))
+            .unwrap()
+    }
+
+    #[test]
+    fn review_conflicted_rebase_uses_live_member_and_the_named_branch_tip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, bin) = setup(tmp.path());
+        let origin = tmp.path().join("api");
+        ok(&ws, WK, &["start", "topic", "api", "--no-fetch"]);
+        let tree = ws.join("tasks/topic/api");
+        for (dir, contents) in [(&tree, "task"), (&origin, "upstream")] {
+            fs::write(dir.join("conflict"), contents).unwrap();
+            ok(dir, "git", &["add", "conflict"]);
+            ok(dir, "git", &["commit", "-m", contents]);
+        }
+        let original = ok(&tree, "git", &["rev-parse", "HEAD"]);
+        ok(&tree, "git", &["fetch", "origin"]);
+        assert!(
+            !run(&tree, "git", &["rebase", "origin/trunk"])
+                .status
+                .success()
+        );
+        assert!(
+            ok(&tree, "git", &["branch", "--show-current"])
+                .trim()
+                .is_empty()
+        );
+        let live = ["--task", "topic", "--project", "api", "--agent", "codex"];
+        assert!(launch(&ws, &bin, &live).contains("review --uncommitted"));
+        let mut branch = live.to_vec();
+        branch.extend(["--head", "topic", "--base", "origin/trunk"]);
+        let out = launch(&ws, &bin, &branch);
+        assert_eq!(
+            ok(
+                &ws.join("reviews/api").join(id(&out)),
+                "git",
+                &["rev-parse", "HEAD"]
+            ),
+            original
+        );
+        ok(&tree, "git", &["rebase", "--abort"]);
+        ok(&tree, "git", &["switch", "--detach"]);
+        assert!(!invoke(&ws, &bin, &live).status.success());
+    }
+
+    #[test]
+    fn review_rejects_a_replacement_registration_even_in_the_same_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, bin) = setup(tmp.path());
+        let repo = ws.join("repos/api");
+        let sha = ok(&repo, "git", &["rev-parse", "HEAD"]);
+        let out = launch(
+            &ws,
+            &bin,
+            &[
+                "--project",
+                "api",
+                "--commit",
+                sha.trim(),
+                "--agent",
+                "codex",
+            ],
+        );
+        let id = id(&out);
+        let tree = ws.join("reviews/api").join(id);
+        ok(
+            &repo,
+            "git",
+            &["worktree", "remove", tree.to_str().unwrap()],
+        );
+        ok(
+            &repo,
+            "git",
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                tree.to_str().unwrap(),
+                sha.trim(),
+            ],
+        );
+        fs::write(tree.join("keep"), "unrelated").unwrap();
+        assert!(!run(&ws, WK, &["review", "--path", id]).status.success());
+        assert!(!run(&ws, WK, &["review", "--remove", id]).status.success());
+        assert!(tree.join("keep").exists());
+        ok(
+            &repo,
+            "git",
+            &["worktree", "remove", "--force", tree.to_str().unwrap()],
+        );
+        ok(&ws, WK, &["review", "--remove", id]);
+    }
+
+    #[test]
+    fn review_project_fetch_pins_both_revisions_without_moving_reference_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, bin) = setup(tmp.path());
+        let repo = ws.join("repos/api");
+        let origin = tmp.path().join("api");
+        let snapshot = ok(&repo, "git", &["rev-parse", "HEAD"]);
+        ok(&origin, "git", &["switch", "-c", "topic"]);
+        ok(&origin, "git", &["commit", "--allow-empty", "-m", "topic"]);
+        let source = ok(&origin, "git", &["rev-parse", "HEAD"]);
+        ok(&origin, "git", &["switch", "trunk"]);
+        ok(
+            &origin,
+            "git",
+            &["commit", "--allow-empty", "-m", "baseline"],
+        );
+        let base = ok(&origin, "git", &["rev-parse", "HEAD"]);
+        let args = [
+            "--project",
+            "api",
+            "--base",
+            "origin/trunk",
+            "--head",
+            "origin/topic",
+            "--agent",
+            "agy",
+        ];
+        assert!(!invoke(&ws, &bin, &args).status.success());
+        let mut args = args.to_vec();
+        args.push("--fetch");
+        let out = launch(&ws, &bin, &args);
+        let id = id(&out);
+        let prompt = out.lines().find(|l| l.starts_with("harness ")).unwrap();
+        for s in [
+            "--print",
+            "origin/trunk",
+            "origin/topic",
+            source.trim(),
+            base.trim(),
+        ] {
+            assert!(prompt.contains(s), "{prompt}");
+        }
+        assert_eq!(ok(&repo, "git", &["rev-parse", "HEAD"]), snapshot);
+        assert_eq!(
+            ok(
+                &repo,
+                "git",
+                &["rev-parse", &format!("refs/wk/reviews/{id}/base")]
+            ),
+            base
+        );
+        assert_eq!(
+            ok(
+                &repo,
+                "git",
+                &["rev-parse", &format!("refs/wk/reviews/{id}/head")]
+            ),
+            source
+        );
+    }
+
+    #[test]
+    fn review_retains_each_snapshot_and_removes_only_its_own_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, bin) = setup(tmp.path());
+        let repo = ws.join("repos/api");
+        let start = ok(&repo, "git", &["rev-parse", "HEAD"]);
+        let commit = start.trim();
+        let args = ["--project", "api", "--commit", commit, "--agent", "codex"];
+        let first = launch(&ws, &bin, &args);
+        assert!(first.contains(&format!("harness review --commit {commit}")));
+        let first = id(&first);
+        let second = launch(&ws, &bin, &args);
+        let second = id(&second);
+        assert_ne!(first, second);
+        let tree = ws.join("reviews/api").join(first);
+        let published = ok(&ws, WK, &["review", "--path", first]);
+        assert_eq!(
+            Path::new(published.trim()).canonicalize().unwrap(),
+            tree.canonicalize().unwrap()
+        );
+        assert!(
+            ok(&tree, "git", &["branch", "--show-current"])
+                .trim()
+                .is_empty()
+        );
+        ok(
+            &ws,
+            "git",
+            &["check-ignore", &format!("reviews/api/{first}")],
+        );
+        assert!(!run(&ws, WK, &["remove", "api"]).status.success());
+        ok(&tree, "git", &["switch", "-c", "review-fix"]);
+        ok(
+            &tree,
+            "git",
+            &["commit", "--allow-empty", "-m", "review work"],
+        );
+        fs::write(tree.join(".gitignore"), ".env\n# changed\n").unwrap();
+        fs::write(tree.join(".env"), "ignored").unwrap();
+        fs::write(tree.join("scratch"), "scratch").unwrap();
+        assert!(ok(&ws, WK, &["review", "--list", "--project", "api"]).contains(commit));
+        ok(&ws, WK, &["review", "--remove", first]);
+        assert!(!tree.exists());
+        assert!(ok(&repo, "git", &["branch", "--list", "review-fix"]).contains("review-fix"));
+        assert!(ws.join("reviews/api").join(second).is_dir());
+        assert!(
+            ok(
+                &repo,
+                "git",
+                &["for-each-ref", &format!("refs/wk/reviews/{first}/")]
+            )
+            .is_empty()
+        );
+
+        let other = ws.join("reviews/api").join(second);
+        fs::remove_dir_all(&other).unwrap();
+        assert!(ok(&ws, WK, &["review", "--list"]).contains("directory missing"));
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("keep"), "keep").unwrap();
+        assert!(
+            !run(&ws, WK, &["review", "--remove", second])
+                .status
+                .success()
+        );
+        assert!(other.join("keep").exists());
+        fs::remove_dir_all(other).unwrap();
+        ok(&ws, WK, &["review", "--remove", second]);
+        assert!(!ok(&repo, "git", &["worktree", "list"]).contains(second));
+    }
+
+    #[test]
+    fn review_uses_live_member_or_pinned_task_branch_after_rebase() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, bin) = setup(tmp.path());
+        let name = "feature/login";
+        ok(&ws, WK, &["start", name, "api", "ops", "--no-fetch"]);
+        let tree = ws.join("tasks").join(name).join("api");
+        let repo = ws.join("repos/api");
+        let original = ok(&repo, "git", &["rev-parse", "HEAD"]);
+        let live = ["--task", name, "--project", "api", "--agent", "codex"];
+        let clean = invoke(&ws, &bin, &live);
+        assert!(
+            clean.status.success()
+                && String::from_utf8_lossy(&clean.stdout).contains("No uncommitted")
+        );
+        // A damaged sibling must not prevent reviewing this member.
+        let sibling = ws.join("tasks").join(name).join("ops");
+        fs::rename(&sibling, tmp.path().join("sibling")).unwrap();
+        fs::write(tree.join("work"), "local").unwrap();
+        let out = launch(&ws, &bin, &live);
+        assert!(out.contains("harness review --uncommitted"));
+        assert!(!ws.join(".wk/reviews").exists());
+        ok(&tree, "git", &["add", "work"]);
+        ok(&tree, "git", &["commit", "-m", "task change"]);
+        let origin = tmp.path().join("api");
+        ok(
+            &origin,
+            "git",
+            &["commit", "--allow-empty", "-m", "advance"],
+        );
+        ok(&tree, "git", &["fetch", "origin"]);
+        ok(&tree, "git", &["rebase", "origin/trunk"]);
+        let base = ok(&origin, "git", &["rev-parse", "HEAD"]);
+        let head = ok(&tree, "git", &["rev-parse", "HEAD"]);
+        let branch = [
+            "--task",
+            name,
+            "--project",
+            "api",
+            "--base",
+            "origin/trunk",
+            "--head",
+            name,
+            "--agent",
+            "codex",
+        ];
+        fs::write(tree.join("pending"), "pending").unwrap();
+        let out = launch(&ws, &bin, &branch);
+        assert!(out.contains(&format!("review --base {}", base.trim())));
+        let checkout = ws.join("reviews/api").join(id(&out));
+        assert!(!checkout.join("pending").exists());
+        assert_eq!(ok(&checkout, "git", &["rev-parse", "HEAD"]), head);
+        assert_eq!(ok(&repo, "git", &["rev-parse", "HEAD"]), original);
+        let claude = launch(
+            &ws,
+            &bin,
+            &[
+                "--task",
+                name,
+                "--project",
+                "api",
+                "--commit",
+                head.trim(),
+                "--agent",
+                "claude",
+            ],
+        );
+        assert!(claude.contains("/code-review"));
+        for args in [
+            vec![
+                "--task",
+                name,
+                "--project",
+                "api",
+                "--commit",
+                original.trim(),
+                "--agent",
+                "codex",
+            ],
+            vec![
+                "--task",
+                name,
+                "--project",
+                "api",
+                "--head",
+                "trunk",
+                "--base",
+                "origin/trunk",
+                "--agent",
+                "codex",
+            ],
+            vec![
+                "--task",
+                name,
+                "--project",
+                "api",
+                "--base",
+                "origin/trunk",
+                "--agent",
+                "codex",
+            ],
+            vec!["--project", "api", "--commit", head.trim()],
+            vec![
+                "--project",
+                "api",
+                "--commit",
+                head.trim(),
+                "--agent",
+                "vscode",
+            ],
+        ] {
+            let rejected = invoke(&ws, &bin, &args);
+            assert!(
+                matches!(rejected.status.code(), Some(1 | 2)),
+                "{args:?}: {rejected:?}"
+            );
+        }
+        ok(&ws, WK, &["setup", "--local", "ops"]);
+        assert!(
+            !invoke(
+                &ws,
+                &bin,
+                &[
+                    "--project",
+                    "api",
+                    "--commit",
+                    head.trim(),
+                    "--agent",
+                    "agy"
+                ]
+            )
+            .status
+            .success()
+        );
+        assert!(
+            launch(
+                &ws,
+                &bin,
+                &[
+                    "--task",
+                    name,
+                    "--project",
+                    "api",
+                    "--commit",
+                    head.trim(),
+                    "--agent",
+                    "agy"
+                ]
+            )
+            .contains(head.trim())
+        );
+        fs::remove_file(tree.join("pending")).unwrap();
+        fs::rename(tmp.path().join("sibling"), sibling).unwrap();
+        ok(&ws, WK, &["close", name]);
+        assert_eq!(ok(&checkout, "git", &["rev-parse", "HEAD"]), head);
+    }
 }

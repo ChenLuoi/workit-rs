@@ -1,10 +1,18 @@
 use crate::{prompt, tasks::Phase, workspace::Workspace};
 use anyhow::{Context, Result, ensure};
-use clap::ValueEnum;
+use clap::{
+    ValueEnum,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use console::style;
 use inquire::{MultiSelect, Select};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, env, fmt, path::PathBuf, process::Command};
+use std::{
+    collections::BTreeSet,
+    env, fmt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +31,17 @@ impl fmt::Display for Tool {
 }
 
 impl Tool {
+    const REVIEW_TOOLS: [Tool; 3] = [Self::Codex, Self::Claude, Self::Agy];
+
+    pub fn review_parser() -> impl TypedValueParser<Value = Self> {
+        PossibleValuesParser::new(
+            Self::REVIEW_TOOLS
+                .iter()
+                .filter_map(Self::to_possible_value),
+        )
+        .map(|name| Self::from_str(&name, false).expect("validated review tool"))
+    }
+
     fn commands(self) -> &'static [&'static str] {
         match self {
             Self::Codex => &["codex"],
@@ -130,7 +149,23 @@ impl Workspace {
         )?;
         let record = index.into_task(name)?;
         let dir = self.active_path(name, &record, None)?;
-        let enabled = self.local_config()?.enabled_tools(&self.config()?);
+        let launcher = self.choose_launcher(requested, false)?;
+        let mut child = launcher.command(self, &dir);
+        if matches!(launcher.tool, Tool::Vscode | Tool::Zed) {
+            child.arg(".");
+        }
+        launcher.launch(child)
+    }
+
+    pub(crate) fn choose_launcher(
+        &self,
+        requested: Option<Tool>,
+        review: bool,
+    ) -> Result<Launcher> {
+        let mut enabled = self.local_config()?.enabled_tools(&self.config()?);
+        if review {
+            enabled.retain(|tool| Tool::REVIEW_TOOLS.contains(tool));
+        }
         let tool = match requested {
             Some(tool) => tool,
             None => {
@@ -144,7 +179,11 @@ impl Workspace {
                     prompt::interactive(),
                     "specify --agent <tool> outside a terminal"
                 );
-                Select::new("Launch tool", available).prompt()?
+                if review && available.len() == 1 {
+                    available[0]
+                } else {
+                    Select::new("Launch tool", available).prompt()?
+                }
             }
         };
         // Read again after the picker in case another terminal changed the settings.
@@ -163,14 +202,27 @@ impl Workspace {
                 tool.commands().join(" or ")
             )
         })?;
-        let mut child = Command::new(exe);
+        Ok(Launcher { tool, exe })
+    }
+}
+
+pub(crate) struct Launcher {
+    pub tool: Tool,
+    pub exe: PathBuf,
+}
+
+impl Launcher {
+    pub fn command(&self, ws: &Workspace, dir: &Path) -> Command {
+        let mut child = Command::new(&self.exe);
         child.current_dir(dir);
-        if matches!(tool, Tool::Vscode | Tool::Zed) {
-            child.arg(".");
-        }
         if env::var_os("WK_WORKSPACE").is_some() {
-            child.env("WK_WORKSPACE", &self.0);
+            child.env("WK_WORKSPACE", &ws.0);
         }
+        child
+    }
+
+    pub fn launch(&self, mut child: Command) -> Result<i32> {
+        let tool = self.tool;
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
