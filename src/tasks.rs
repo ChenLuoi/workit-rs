@@ -56,6 +56,8 @@ impl Member {
 pub struct Task<M = Member> {
     pub phase: Phase,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     #[serde(default)]
     pub skills: BTreeSet<String>,
@@ -73,6 +75,9 @@ pub struct StartOptions {
     task: Option<String>,
     /// Projects for a new task.
     projects: Vec<String>,
+    /// Describe the requested outcome for a new task. Shown by wk status.
+    #[arg(long = "desc", value_name = "TEXT")]
+    description: Option<String>,
     /// Use a saved project, base and task skill selection.
     #[arg(long, conflicts_with_all = ["projects", "skills"])]
     preset: Option<String>,
@@ -141,7 +146,7 @@ impl StartOptions {
         }
         ensure!(
             !projects.is_empty(),
-            "specify projects or a preset: wk start {name} <project>... or --preset <name>"
+            "specify projects or a preset: wk start {name} <project>... or --preset <name>. Use --desc to record the requested outcome."
         );
         let selected: BTreeSet<_> = projects.iter().collect();
         ensure!(selected.len() == projects.len(), "duplicate project");
@@ -235,22 +240,7 @@ fn check_clean(tree: &Path) -> Result<()> {
             ]
         )?
         .is_empty(),
-        "{} has uncommitted or untracked files",
-        tree.display()
-    );
-    ensure!(
-        bytes(
-            tree,
-            &[
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "-z"
-            ]
-        )?
-        .is_empty(),
-        "{} contains ignored files; move or remove them before closing",
+        "{} has uncommitted or untracked files. Use --force to discard them.",
         tree.display()
     );
     Ok(())
@@ -429,6 +419,11 @@ impl Workspace {
         };
         let name = name.as_str();
         task_name_ok(name)?;
+        let description = options
+            .description
+            .take()
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
         let previous = self.active_index()?;
         let creating = !previous.tasks.contains_key(name);
         let plan = if creating {
@@ -467,6 +462,7 @@ impl Workspace {
             let started_at_unix_ms = now_ms()?;
             Task {
                 phase: Phase::Creating,
+                description,
                 preset: plan.preset,
                 skills: plan.selection.skills.clone(),
                 started_at_unix_ms,
@@ -482,6 +478,10 @@ impl Workspace {
             ensure!(
                 matches!(task.phase, Phase::Creating | Phase::Active),
                 "task {name} is closing or archived"
+            );
+            ensure!(
+                description.is_none() || description == task.description,
+                "task {name} has a different recorded description; resume without --desc"
             );
             ensure!(
                 options.preset.is_none() || options.preset == task.preset,

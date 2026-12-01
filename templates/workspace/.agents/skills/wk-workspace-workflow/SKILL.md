@@ -13,7 +13,7 @@ When the project descriptions settle the scope, proceed with that selection. If 
 
 ## Create or resume, then hand off
 
-For a new task, choose its projects and the appropriate bases with `wk start`. For an existing task, use its recorded name and members. If creation was interrupted, repeat `wk start <task>` so wk can finish from the recorded commits.
+For a new task, choose its projects and the appropriate bases with `wk start`. When running or suggesting the command, use `--desc` to summarize the user's requested outcome and any essential constraints. For example, use `wk start feature/login api web --desc "Show a retry action when sign-in fails"`. For an existing task, use its recorded name and members. If creation was interrupted, repeat `wk start <task>` so wk can finish from the recorded commits.
 
 If the work requires a locally disabled project, identify it and let the user decide whether to enable it through personal setup. A shared preset may require projects outside this checkout's selection.
 

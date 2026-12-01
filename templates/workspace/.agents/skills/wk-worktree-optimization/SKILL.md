@@ -22,7 +22,7 @@ For each candidate, name the project and dependency root, cite the lockfile and 
 
 ## Hand off an approved migration
 
-When the user asks to apply a recommendation, create a wk task with only the selected projects, for example `wk start chore/web-pnpm web -D`. Confirm its members with `wk status <task>` and give the user a launch command for a fresh task session. Keep `repos/` read-only. Pass the evidence paths and the following steps to the task session for implementation in its member worktrees.
+When the user asks to apply a recommendation, create a wk task with only the selected projects. For example, use `wk start chore/web-pnpm web -D --desc "Migrate web installs to pnpm and verify builds in two worktrees"`. Confirm its members with `wk status <task>` and give the user a launch command for a fresh task session. Keep `repos/` read-only. Pass the evidence paths and the following steps to the task session for implementation in its member worktrees.
 
 1. Confirm the install entry points at the task's starting commit. Choose a pnpm version compatible with the project's Node version and record it in `packageManager`. For an npm workspace, translate its package globs into `pnpm-workspace.yaml` first.
 2. Run `pnpm import` at the dependency root while the npm lockfile is still present. Review the resolved dependencies before retiring the old lockfile.

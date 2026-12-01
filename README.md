@@ -57,9 +57,11 @@ The first command reviews staged, unstaged and untracked changes in `tasks/featu
 
 Every commit or branch review gets a separate writable checkout at `reviews/<project>/<id>/`. It survives harness exit and task closure. Use `wk review --list [--project <name>]` to find its original target and `wk review --path <id>` to open it in another tool. **`wk review --remove <id>` discards the whole checkout, including edited, untracked and ignored files, without another prompt.** Create a branch first to keep commits made on detached HEAD. If the directory was deleted manually, the same command cleans up its remaining registration. Follow-up conversations use the harness's own session history.
 
-## Close a damaged task and find its history
+## Close a task and find its history
 
-Run `wk close <task>` even if its directory has already been deleted. For a damaged root repository or missing worktree, wk describes the damage and asks for confirmation. In scripts, `wk close <task> --force` confirms recovery. Confirming permanently deletes the remaining task files. The history record lists the damage under `damage`. Healthy worktrees must still pass the usual clean and unlocked checks.
+`wk close <task>` removes the task worktrees and shared task files, including Git-ignored directories such as `node_modules/` and `target/`. Uncommitted changes and untracked files reported by Git block a normal close. Use `wk close <task> --force` to discard those files, remove locked worktrees, or close a damaged task without prompting. Project branches are retained.
+
+Run `wk close <task>` even if its directory has already been deleted. For a damaged root repository or missing worktree, wk describes the damage and asks for confirmation unless you passed `--force`. The history record lists the damage under `damage`.
 
 Look in `.wk/history/` for closed tasks. Filenames start with the local date and time to the second, for example `2026—11—26—18—42—07—feature%2Flogin.yaml`. The fields `started_at` and `closed_at` use the same date format. A second archive for the same task and second gets the suffix `—2`.
 
@@ -72,11 +74,13 @@ Try the lifecycle against a Git remote:
 ```sh
 just wk init --yes --tools codex --skills wk-cli,wk-workspace-workflow
 just wk add https://github.com/ChenLuoi/codex-ops.git --description "Codex operations tooling"
-just wk start feature/operations codex-ops -D
+just wk start feature/operations codex-ops -D --desc "Add a health check to the operations CLI"
 just wk status feature/operations
 ```
 
 An empty project list makes `wk start` point to `wk add <url>`. With no active tasks, `wk run` points to `wk start`.
+
+Use `--desc` when starting a task to record the requested outcome. Both `wk status` and `wk status <task>` display it, including in JSON. Resuming a task uses its recorded description.
 
 `wk start` creates an empty bare repository at `tasks/<task>/.git` so Git and Codex discover the task root. Run Git commands in the member worktrees to review and commit code. Shared task guides, skills and notes are untracked and are removed by `wk close`.
 

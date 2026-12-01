@@ -67,27 +67,37 @@ impl Checkout {
     }
 }
 
+fn display_text(text: &str) -> String {
+    if text.chars().any(char::is_control) {
+        format!("{text:?}")
+    } else {
+        text.to_owned()
+    }
+}
+
 fn print_files(files: &[ChangedFile]) {
-    let display_path = |path: &str| {
-        if path.chars().any(char::is_control) {
-            format!("{path:?}")
-        } else {
-            path.to_owned()
-        }
-    };
     for f in files {
-        let path = display_path(&f.path);
+        let path = display_text(&f.path);
         let path = match &f.original_path {
-            Some(old) => format!("{} → {path}", display_path(old)),
+            Some(old) => format!("{} → {path}", display_text(old)),
             None => path,
         };
         println!("                 {:<4} {path}", f.status);
     }
 }
 
+fn print_description(description: Option<&str>, indent: &str) {
+    if let Some(description) = description {
+        for line in description.lines() {
+            println!("{indent}{}", display_text(line));
+        }
+    }
+}
+
 fn print_task(name: &str, task: &Task<MemberStatus>) {
     println!("{}  {}  [{}]", style("Task").bold(), name, task.phase);
     println!("  tasks/{name}/");
+    print_description(task.description.as_deref(), "  ");
     if let Some(preset) = &task.preset {
         println!("  Preset  {preset}");
     }
@@ -152,6 +162,7 @@ impl Report {
                 println!();
             }
             println!("  {}", style(name).bold());
+            print_description(task.description.as_deref(), "    ");
             let name_width = task
                 .projects
                 .keys()
