@@ -282,6 +282,7 @@ impl Workspace {
         }
         Task {
             phase: task.phase,
+            description: task.description,
             skills: task.skills,
             preset: task.preset,
             started_at_unix_ms: task.started_at_unix_ms,

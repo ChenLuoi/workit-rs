@@ -211,6 +211,11 @@ try {
   await interact(['close', 'damaged'], [['Clean up this damaged task?', 'y' + enter]]);
   assert.ok(!existsSync(join(space, 'tasks/damaged')));
   assert.ok(!existsSync(join(space, '.wk/recovery')));
+  execFileSync(wk, ['-w', space, 'start', 'damaged-force', 'alt', '--no-fetch'], { env });
+  renameSync(join(space, 'tasks/damaged-force/.git'), join(space, 'tasks/damaged-force/broken.git'));
+  const forcedClose = await interact(['close', 'damaged-force', '--force']);
+  assert.doesNotMatch(forcedClose, /Clean up this damaged task/);
+  assert.ok(!existsSync(join(space, 'tasks/damaged-force')));
   const cancelled = await interact(clone, [
     ['Project directory', 'cancelled' + enter], ['Task base', 'elease' + enter + esc],
   ], 1);

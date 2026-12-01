@@ -73,7 +73,8 @@ fn root_help_groups_commands_and_keeps_subcommand_help_local() {
 
     let start = ok(dir, WK, &["start", "--help"]);
     assert_eq!(ok(dir, WK, &["help", "start"]), start);
-    assert!(start.contains("--preset") && !start.contains("Daily tasks:"));
+    assert!(start.contains("--desc <TEXT>") && start.contains("--preset"));
+    assert!(!start.contains("Daily tasks:"));
 }
 
 fn source_repo(root: &Path, name: &str) -> std::path::PathBuf {
@@ -476,19 +477,27 @@ fn two_project_lifecycle_and_safe_close() {
     );
     ok(&ws, WK, &["doctor"]);
 
+    for (project, directory) in [("api", "target"), ("ops", "node_modules")] {
+        fs::write(
+            ws.join("repos").join(project).join(".git/info/exclude"),
+            format!("/{directory}/\n"),
+        )
+        .unwrap();
+        let ignored = task.join(project).join(directory);
+        fs::create_dir(&ignored).unwrap();
+        fs::write(ignored.join("artifact"), "generated").unwrap();
+    }
     fs::write(ops.join("untracked"), "changes").unwrap();
     let state: serde_json::Value =
         serde_json::from_str(&ok(&ops, WK, &["status", "login", "--json"])).unwrap();
+    assert!(state["tasks"]["login"].get("description").is_none());
     assert_eq!(state["tasks"]["login"]["projects"]["ops"]["untracked"], 1);
     let text = ok(&ops, WK, &["status", "login"]);
     assert!(text.contains("✓ clean") && text.contains("1 untracked"));
     assert!(!text.contains("0 staged"));
     assert!(!run(&ws, WK, &["close", "login"]).status.success());
     assert!(api.is_dir() && task.join("fixtures/shared.txt").is_file());
-    fs::rename(ops.join("untracked"), ops.join(".env")).unwrap();
-    assert!(!run(&ws, WK, &["close", "login"]).status.success());
-    assert!(api.is_dir() && ops.join(".env").exists());
-    fs::remove_file(ops.join(".env")).unwrap();
+    fs::rename(ops.join("untracked"), ops.join("node_modules/dependency")).unwrap();
 
     ok(&ws, WK, &["start", "parallel", "api", "--no-fetch"]);
     let external = tmp.path().join("external");
@@ -516,6 +525,44 @@ fn two_project_lifecycle_and_safe_close() {
     let overview = ok(&ws, WK, &["status"]);
     assert!(overview.contains("parallel") && !overview.contains("login"));
     ok(&ws, WK, &["doctor"]);
+}
+
+#[test]
+fn force_closes_dirty_and_locked_members_and_retains_project_branches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = fixture(tmp.path());
+    let name = "discard";
+    ok(&ws, WK, &["start", name, "api", "ops", "--no-fetch"]);
+    let task = ws.join("tasks").join(name);
+    let api = task.join("api");
+    let repo = ws.join("repos/api");
+    fs::write(api.join(".gitignore"), ".env\n# local edit\n").unwrap();
+    let attempt = run(&ws, WK, &["close", name]);
+    assert!(!attempt.status.success());
+    assert!(String::from_utf8_lossy(&attempt.stderr).contains("uncommitted or untracked"));
+    assert!(api.join(".gitignore").is_file() && task.join("ops/.git").is_file());
+
+    fs::write(api.join("notes"), "untracked").unwrap();
+    ok(&api, "git", &["switch", "--detach"]);
+    ok(
+        &repo,
+        "git",
+        &["worktree", "lock", "--", api.to_str().unwrap()],
+    );
+    fs::write(repo.join("local-reference-file"), "reference content").unwrap();
+    ok(&ws, WK, &["close", name, "--force"]);
+    assert!(!task.exists());
+    assert!(repo.join("local-reference-file").is_file());
+    for project in ["api", "ops"] {
+        let repo = ws.join("repos").join(project);
+        ok(
+            &repo,
+            "git",
+            &["rev-parse", "--verify", "refs/heads/discard"],
+        );
+        let listing = ok(&repo, "git", &["worktree", "list", "--porcelain"]);
+        assert_eq!(listing.matches("worktree ").count(), 1);
+    }
 }
 
 #[test]
@@ -564,8 +611,8 @@ fn task_root_stops_git_discovery_at_the_task() {
     assert!(!close.status.success());
     assert!(String::from_utf8_lossy(&close.stderr).contains("refs/heads/saved"));
     assert!(task.join("ops/.git").is_file());
-    ok(&task, "git", &["update-ref", "-d", "refs/heads/saved"]);
-    ok(&ws, WK, &["close", name]);
+    ok(&ws, WK, &["close", name, "--force"]);
+    assert!(!task.exists());
 }
 
 #[test]
@@ -1124,14 +1171,13 @@ fn damaged_task_cleanup_archives_the_damage_and_only_removes_its_registrations()
     fs::rename(dir.join(".git"), dir.join("broken.git")).unwrap();
     fs::write(dir.join(".git"), "broken").unwrap();
     fs::write(dir.join("notes"), "keep").unwrap();
-    fs::write(dir.join("api/.env"), "private").unwrap();
-    assert!(!run(&ws, WK, &["close", name, "--force"]).status.success());
-    fs::remove_file(dir.join("api/.env")).unwrap();
     let index = active_index(&ws);
     let attempt = run(&ws, WK, &["close", name]);
     assert!(!attempt.status.success());
     assert!(String::from_utf8_lossy(&attempt.stderr).contains("--force"));
     assert_eq!(active_index(&ws), index);
+    fs::write(dir.join("api/.gitignore"), ".env\n# local edit\n").unwrap();
+    fs::write(dir.join("api/notes"), "untracked").unwrap();
     ok(&ws, WK, &["close", name, "--force"]);
     assert!(!dir.exists());
     assert!(!ws.join(".wk/recovery").exists());
@@ -1538,8 +1584,13 @@ fn start_and_run_explain_missing_prerequisites() {
     }
     let repo = source_repo(tmp.path(), "api");
     ok(&ws, WK, &["add", repo.to_str().unwrap()]);
-    for args in [&["run"][..], &["run", "demo", "--codex"]] {
-        hint(args, "wk start");
+    for args in [
+        &["run"][..],
+        &["run", "demo", "--codex"],
+        &["start"],
+        &["start", "demo"],
+    ] {
+        hint(args, "--desc");
     }
     ok(&ws, WK, &["start", "demo", "api", "-D", "--no-fetch"]);
     hint(&["run"], "wk run <task>");
@@ -2070,13 +2121,23 @@ fn preset_and_skill_snapshot_survive_an_interrupted_start() {
     assert!(ok(&ws, WK, &["preset", "list"]).contains("Paired change"));
     assert!(ok(&ws, WK, &["preset", "show", "pair"]).contains("v1"));
     assert!(ok(&ws, WK, &["doctor"]).contains("PASS  Task presets"));
-    let args = ["start", "fix/pair", "--preset", "pair", "--no-fetch"];
+    let description = "Show a retry action when sign-in fails.\n保留现有 API 契约。";
+    let args = [
+        "start",
+        "fix/pair",
+        "--preset",
+        "pair",
+        "--no-fetch",
+        "--desc",
+        description,
+    ];
     assert!(!run(&ws, WK, &args).status.success());
     let tree = ws.join("tasks/fix/pair");
     assert!(tree.join("api/.git").is_file());
     let idx = active_index(&ws);
     let rec = &idx["tasks"]["fix/pair"];
     assert_eq!(rec["phase"], "creating");
+    assert_eq!(rec["description"], description);
     assert_eq!(rec["projects"]["api"]["base"], "v1");
     assert_eq!(rec["projects"]["ops"]["base"], "origin/trunk");
     // Reproduce interruption between recording the snapshot and publishing it.
@@ -2096,11 +2157,18 @@ fn preset_and_skill_snapshot_survive_an_interrupted_start() {
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(asset.metadata().unwrap().permissions().mode() & 0o111, 0);
     }
-    let status: serde_json::Value =
-        serde_json::from_str(&ok(&ws, WK, &["status", "fix/pair", "--json"])).unwrap();
-    let task = &status["tasks"]["fix/pair"];
-    assert_eq!(task["preset"], "pair");
-    assert_eq!(task["skills"], serde_json::json!(["contract"]));
+    for args in [&["status"][..], &["status", "fix/pair"]] {
+        let text = ok(&ws, WK, args);
+        for line in description.lines() {
+            assert!(text.contains(line), "{text}");
+        }
+        let status: serde_json::Value =
+            serde_json::from_str(&ok(&ws, WK, &[args, &["--json"]].concat())).unwrap();
+        let task = &status["tasks"]["fix/pair"];
+        assert_eq!(task["description"], description);
+        assert_eq!(task["preset"], "pair");
+        assert_eq!(task["skills"], serde_json::json!(["contract"]));
+    }
     assert!(
         fs::read_to_string(tree.join("AGENTS.md"))
             .unwrap()
@@ -2108,6 +2176,11 @@ fn preset_and_skill_snapshot_survive_an_interrupted_start() {
     );
     fs::write(&asset, b"task edit").unwrap();
     ok(&ws, WK, &["start", "fix/pair"]);
+    let before = active_index(&ws);
+    let changed = run(&ws, WK, &["start", "fix/pair", "--desc", "Different scope"]);
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("different recorded description"));
+    assert_eq!(active_index(&ws), before);
     assert_eq!(fs::read(&asset).unwrap(), b"task edit");
     ok(&ws, WK, &["close", "fix/pair"]);
     assert!(!tree.exists());
@@ -2119,8 +2192,9 @@ fn preset_and_skill_snapshot_survive_an_interrupted_start() {
         .path();
     let archived: serde_json::Value =
         serde_saphyr::from_str(&fs::read_to_string(archive).unwrap()).unwrap();
-    assert_eq!(archived["skills"], task["skills"]);
-    assert_eq!(archived["preset"], task["preset"]);
+    assert_eq!(archived["skills"], rec["skills"]);
+    assert_eq!(archived["preset"], rec["preset"]);
+    assert_eq!(archived["description"], description);
 }
 
 #[test]

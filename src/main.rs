@@ -71,10 +71,10 @@ enum Action {
     },
     /// Remove a task directory and its worktrees. Keep the branches.
     ///
-    /// Closing checks all member worktrees and deletes shared files in the task directory.
+    /// Closing deletes Git-ignored files and shared files in the task directory.
     Close {
         task: String,
-        /// Confirm recovery of a damaged task outside a terminal.
+        /// Discard uncommitted changes and close a damaged or locked task without prompting.
         #[arg(long)]
         force: bool,
     },

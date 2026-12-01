@@ -57,9 +57,11 @@ wk review --project api --head origin/feature/login --base origin/main --fetch -
 
 每次提交或分支评审都创建独立可写的 `reviews/<项目>/<id>/`，退出 harness 或关闭原任务后仍然保留。用 `wk review --list [--project <项目>]` 查找原始评审目标，用 `wk review --path <id>` 定位目录并交给其他工具。**`wk review --remove <id>` 会直接丢弃整个评审目录，包括修改、未跟踪和被忽略的文件，无需再次确认。** 若要保留在 detached HEAD 上创建的提交，请先创建分支。手动删除目录后，同一命令可以清理残余注册。继续原对话使用 harness 自身的会话记录。
 
-## 清理损坏任务和查找历史
+## 关闭任务和查找历史
 
-即使已经手动删除任务目录，仍可以运行 `wk close <任务名>`。遇到任务根仓库损坏或 worktree 缺失时，wk 会说明原因并请求确认。脚本可使用 `wk close <任务名> --force` 确认恢复清理。确认后会永久删除任务目录中的剩余文件，并将损坏原因写入历史记录的 `damage` 字段。完好的 worktree 仍需通过清洁度和锁定检查。
+`wk close <任务名>` 会删除任务 worktree 和共享文件，包括 `node_modules/`、`target/` 等 Git 忽略目录。Git 报出的未提交改动和未跟踪文件会阻止普通关闭。加上 `--force` 可直接丢弃这些文件、移除锁定的 worktree 或清理损坏任务，无需再次确认。项目分支会保留。
+
+即使已经手动删除任务目录，仍可以运行 `wk close <任务名>`。遇到任务根仓库损坏或 worktree 缺失时，wk 会说明原因。未加 `--force` 时会请求确认。历史记录的 `damage` 字段会保留损坏原因。
 
 已关闭的任务保存在 `.wk/history/`。文件名以本地开始时间开头，精确到秒，例如 `2026—11—26—18—42—07—feature%2Flogin.yaml`。`started_at` 和 `closed_at` 也使用这个日期格式。同一秒内的同名任务用 `—2` 等序号区分。
 
@@ -72,11 +74,13 @@ wk review --project api --head origin/feature/login --base origin/main --fetch -
 ```sh
 just wk init --yes --tools codex --skills wk-cli,wk-workspace-workflow
 just wk add https://github.com/ChenLuoi/codex-ops.git --description "Codex 运维工具"
-just wk start feature/operations codex-ops -D
+just wk start feature/operations codex-ops -D --desc "为运维 CLI 添加健康检查命令"
 just wk status feature/operations
 ```
 
 尚未注册项目时，`wk start` 会先提示用 `wk add <url>` 注册项目。没有活跃任务时，`wk run` 会提示用 `wk start` 发起任务。
+
+创建任务时用 `--desc` 记录预期结果。`wk status` 和 `wk status <task>` 都会显示任务描述，JSON 输出同样包含该字段。恢复任务时沿用已有描述。
 
 `wk start` 会在 `tasks/<task>/.git` 创建一个空的裸仓库，让 Git 和 Codex 将任务目录识别为根目录。请在各项目的 worktree 中查看和提交代码更改。任务根目录下的共享指南、技能和笔记不受 Git 跟踪，`wk close` 会将它们一并删除。
 

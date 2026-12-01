@@ -16,7 +16,7 @@ pub fn interactive() -> bool {
 pub fn task_name() -> Result<String> {
     ensure!(
         interactive(),
-        "specify a task name: wk start <task> <project>... (interactive input requires a terminal)"
+        "specify a task name: wk start <task> <project>... [--desc \"Describe the requested outcome\"] (interactive input requires a terminal)"
     );
     eprintln!(
         "The task name is also the Git branch in each project. Use / to group tasks, for example feature/login."

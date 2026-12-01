@@ -38,6 +38,8 @@ pub struct ClosingHistory {
 #[serde(deny_unknown_fields)]
 struct Archive {
     task: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     preset: Option<String>,
     #[serde(default)]
     skills: BTreeSet<String>,
@@ -55,6 +57,7 @@ impl Archive {
     fn for_task(name: &str, task: &Task, history: &ClosingHistory) -> Self {
         Self {
             task: name.to_owned(),
+            description: task.description.clone(),
             branch: name.to_owned(),
             preset: task.preset.clone(),
             skills: task.skills.clone(),

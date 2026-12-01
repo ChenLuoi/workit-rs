@@ -142,7 +142,7 @@ impl Workspace {
                 .tasks
                 .values()
                 .any(|record| record.phase == Phase::Active),
-            "no active tasks. Start a task first with wk start."
+            "no active tasks. Start a task with wk start <task> <project> [--desc \"Describe the requested outcome\"]."
         );
         let name = task.context(
             "specify an active task with wk run <task>. List active tasks with wk status.",

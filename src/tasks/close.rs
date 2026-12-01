@@ -1,4 +1,5 @@
 use super::*;
+use crate::git::{check_root, check_tree_repository};
 
 fn task_root_ref(dir: &Path, phase: Phase) -> Result<String> {
     if phase != Phase::Active && !child(dir, ".git")?.try_exists()? {
@@ -14,6 +15,27 @@ fn task_root_ref(dir: &Path, phase: Phase) -> Result<String> {
             "--format=%(refname)",
         ],
     )
+}
+
+fn check_member(repo: &Path, tree: &Path, name: &str, force: bool) -> Result<()> {
+    if force {
+        check_root(tree)?;
+        check_tree_repository(repo, tree)
+    } else {
+        validate_tree(repo, tree, name)
+    }
+}
+
+fn remove_worktree(repo: &Path, tree: &Path, force: bool) -> Result<()> {
+    let path = git_path(tree)?;
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        // Git requires two force flags for a locked worktree.
+        args.extend(["--force", "--force"]);
+    }
+    args.extend(["--", &path]);
+    git(repo, &args)?;
+    Ok(())
 }
 
 impl Workspace {
@@ -32,8 +54,8 @@ impl Workspace {
         match task_root_ref(&dir, task.phase) {
             Err(error) => damage.push(format!("{error:#}")),
             Ok(reference) => ensure!(
-                reference.is_empty(),
-                "task {name} contains {reference} in its root repository; preserve and remove the ref before closing"
+                force || reference.is_empty(),
+                "task {name} contains {reference} in its root repository. Preserve it or use --force to discard it."
             ),
         }
         let mut removals = Vec::new();
@@ -48,7 +70,11 @@ impl Workspace {
                 .projects
                 .get(p)
                 .with_context(|| format!("unregistered project {p}"))?;
-            let repo = self.verify_clean_repo(p, spec)?;
+            let repo = if force {
+                self.verify_repo(p, spec)?
+            } else {
+                self.verify_clean_repo(p, spec)?
+            };
             let listing = bytes(&repo, &["worktree", "list", "--porcelain", "-z"])?;
             let row = git_record(&listing, &tree)?;
             if !tree.exists() && row.is_none() && task.phase != Phase::Active {
@@ -59,15 +85,17 @@ impl Workspace {
                 continue;
             };
             ensure!(
-                !row.split(|b| *b == 0)
-                    .any(|f| f == b"locked" || f.starts_with(b"locked ")),
-                "locked worktree: {}",
+                force
+                    || !row
+                        .split(|b| *b == 0)
+                        .any(|f| f == b"locked" || f.starts_with(b"locked ")),
+                "locked worktree: {}. Use --force to remove it.",
                 tree.display()
             );
-            if let Err(error) = validate_tree(&repo, &tree, name) {
+            if let Err(error) = check_member(&repo, &tree, name, force) {
                 let branch = format!("branch refs/heads/{name}");
                 ensure!(
-                    row.split(|b| *b == 0).any(|f| f == branch.as_bytes()),
+                    force || row.split(|b| *b == 0).any(|f| f == branch.as_bytes()),
                     "unexpected Git branch at {}; preserve the worktree before closing",
                     tree.display()
                 );
@@ -82,7 +110,9 @@ impl Workspace {
                 stale.push((repo, tree));
                 continue;
             }
-            check_clean(&tree)?;
+            if !force {
+                check_clean(&tree)?;
+            }
             let head = git(&tree, &["rev-parse", "HEAD"])?;
             member.final_commit = Some(head.clone());
             removals.push((repo, tree, head));
@@ -99,7 +129,7 @@ impl Workspace {
                 dir.display()
             );
             for (_, tree, _) in &removals {
-                eprintln!("  Remove clean worktree {}", tree.display());
+                eprintln!("  Remove worktree {}", tree.display());
             }
             for (_, tree) in &stale {
                 eprintln!("  Remove stale Git registration for {}", tree.display());
@@ -112,7 +142,7 @@ impl Workspace {
             }
             // A previous release confirmed a different action: moving the files to a backup.
             let confirmed = task.phase == Phase::Recovering && task.history.is_some();
-            if !confirmed && prompt::interactive() {
+            if !confirmed && !force && prompt::interactive() {
                 ensure!(
                     Confirm::new("Clean up this damaged task?")
                         .with_default(false)
@@ -136,13 +166,15 @@ impl Workspace {
         self.prepare_history(name, &mut task, closed_at_unix_ms, damage, resuming)?;
         index.save_task(self, name, &task)?;
         for (repo, tree, head) in removals {
-            validate_tree(&repo, &tree, name)?;
-            check_clean(&tree)?;
+            check_member(&repo, &tree, name, force)?;
+            if !force {
+                check_clean(&tree)?;
+            }
             ensure!(
                 git(&tree, &["rev-parse", "HEAD"])? == head,
                 "worktree HEAD changed while closing; retry"
             );
-            git(&repo, &["worktree", "remove", "--", &git_path(&tree)?])?;
+            remove_worktree(&repo, &tree, force)?;
         }
         // A retry can arrive after the directory was removed but before the record was saved.
         if dir.try_exists()? {
@@ -160,7 +192,7 @@ impl Workspace {
                 "worktree reappeared at {}; retry",
                 tree.display()
             );
-            git(&repo, &["worktree", "remove", "--", &git_path(&tree)?])?;
+            remove_worktree(&repo, &tree, force)?;
         }
         if !task.skills.is_empty() {
             task_skills::discard_pending(&self.pending_skills(name, task.started_at_unix_ms)?)?;
